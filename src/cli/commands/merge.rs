@@ -3,7 +3,7 @@ use std::{env, fs, path::Path};
 use clap::Args;
 use cliclack::select;
 
-use crate::{cli::fail::OrFail, merge::{container::Container, merge_request::MergeRequest}};
+use crate::{cli::fail::{OrFail, fail}, merge::{container::Container, merge_request::MergeRequest}};
 
 #[derive(Debug, Args)]
 pub struct MergeArgs {
@@ -50,6 +50,10 @@ pub async fn handle_merge_action(args: &MergeArgs) {
         .probe()
         .await
         .or_fail("Error in probe playlist.");
+
+    if args.recommended_format as u8 + !args.format.is_empty() as u8 > 1{
+        fail("You are only allowed to choose one format. You are probably trying to use --format and --recommended-format together.");
+    }
 
     let available_presets = &merge_request.available_presets(stream_info);
 
