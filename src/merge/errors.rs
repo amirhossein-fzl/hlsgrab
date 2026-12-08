@@ -16,6 +16,11 @@ pub enum MergeError {
         #[source]
         source: io::Error,
     },
+    #[error("I/O error: {source}")]
+    Io {
+        #[source]
+        source: io::Error,
+    },
     #[error("ffprobe exited with code {code}: {stderr}")]
     FfprobeFailed { code: i32, stderr: String },
     #[error("could not determine stream info from playlist: {reason}")]

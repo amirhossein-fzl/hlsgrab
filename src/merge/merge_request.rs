@@ -5,7 +5,7 @@ use std::{
 
 use crate::{
     hls::{media::parse_media_playlist, playlist::Playlist}, merge::{
-        FFMPEG_BIN, ProcessRunner, errors::MergeError, fallback_targets, ffmpeg::build_ffmpeg_args, output_preset::{OutputPreset, presets_for}, probe::run_ffprobe, runner::TokioRunner, stream_info::StreamInfo,
+        FFMPEG_BIN, ProcessRunner, errors::MergeError, fallback_targets, ffmpeg::{build_ffmpeg_args, progress_from_streamed_process}, output_preset::{OutputPreset, presets_for}, probe::run_ffprobe, runner::TokioRunner, stream_info::StreamInfo,
     },
 };
 
@@ -119,15 +119,9 @@ impl MergeRequest {
 
         std::fs::create_dir_all(&self.output_dir).map_err(MergeError::OutputDir)?;
 
-        let output = runner.run(FFMPEG_BIN, &args).await?;
-        if output.code != 0 {
-            // Do not leave a partial file behind.
-            let _ = std::fs::remove_file(&output_path);
-            return Err(MergeError::FfmpegFailed {
-                code: output.code,
-                stderr: output.stderr,
-            });
-        }
+        let mut output = runner.run_streaming(FFMPEG_BIN, &args).await?;
+
+        progress_from_streamed_process(&mut output, &self.playlist).await;
 
         Ok(output_path)
     }

@@ -83,12 +83,8 @@ pub async fn handle_merge_action(args: &MergeArgs) {
         &available_presets[chosen_preset]
     };
 
-    println!("Starting merge playlist ...");
-
     let _ = &merge_request
         .merge(preset)
         .await
         .or_fail("Unexpected error in merge playlist.");
-
-    println!("Playlist is merged successfully.");
 }

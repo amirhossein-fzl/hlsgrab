@@ -1,12 +1,12 @@
 use std::{ffi::OsString, path::Path};
 
+use cliclack::{intro, progress_bar};
+use futures_util::StreamExt;
+
 use crate::{
-    merge::{
-        AAC_MAX_BITRATE_KBPS, AAC_MIN_BITRATE_KBPS, HLS_INPUT_FLAGS, audio_target::AudioTarget,
-        container::Container, errors::MergeError, output_preset::OutputPreset,
-        stream_info::StreamInfo, video_target::VideoTarget,
-    },
-    utils::os_strings::push_strs,
+    hls::playlist::Playlist, merge::{
+        AAC_MAX_BITRATE_KBPS, AAC_MIN_BITRATE_KBPS, HLS_INPUT_FLAGS, audio_target::AudioTarget, container::Container, errors::MergeError, output_preset::OutputPreset, runner::StreamedProcess, stream_info::StreamInfo, video_target::VideoTarget,
+    }, utils::os_strings::push_strs,
 };
 
 pub fn validate_preset(preset: &OutputPreset, info: &StreamInfo) -> Result<(), MergeError> {
@@ -94,6 +94,8 @@ pub fn build_ffmpeg_args(
     args.push(OsString::from("-i"));
     args.push(playlist.as_os_str().to_owned());
 
+    push_strs(&mut args, &["-progress", "pipe:1"]);
+
     match preset.video {
         Some(target) if !preset.strips_video => {
             push_strs(&mut args, &["-map", "0:v:0?"]);
@@ -117,6 +119,63 @@ pub fn build_ffmpeg_args(
     push_strs(&mut args, &["-y"]);
     args.push(output.as_os_str().to_owned());
     Ok(args)
+}
+
+#[derive(Debug)]
+pub enum ProgressError {
+    Io(String),
+    InvalidOutTime { value: String, reason: String },
+}
+
+pub async fn progress_from_streamed_process(streamed_process: &mut StreamedProcess<'_>, playlist: &Playlist) {
+    let mut out_time_ms = 0usize;
+    let mut progress = String::from("continue");
+    let pb = progress_bar(playlist.total_seconds as u64).with_template("{msg} {bar:40.cyan/blue} {pos}/{len} seconds ({percent}%)");
+
+    let _ = intro("Starting merge playlist ...");
+
+    pb.start("");
+    while let Some(line) = streamed_process.stdout.next().await {
+
+        let line = line.map_err(|e| ProgressError::Io(e.to_string())).unwrap();
+        let line = line.trim();
+
+        if line.is_empty() {
+            continue;
+        }
+
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+
+        let key = key.trim();
+        let value = value.trim();
+
+        match key {
+            "progress" => {
+                progress.clear();
+                progress.push_str(value);
+            }
+            "out_time_ms" => {
+                let parsed = value.parse::<u64>().map_err(|e| {
+                    ProgressError::InvalidOutTime {
+                        value: value.to_string(),
+                        reason: e.to_string(),
+                    }
+                }).unwrap();
+                out_time_ms = parsed as usize / 1000000;
+            }
+            _ => {
+                continue;
+            }
+        }
+
+        pb.set_position(out_time_ms as u64);
+
+        if progress.eq("end") {
+            pb.stop("Playlist is merged successfully.");
+        }
+    }
 }
 
 #[cfg(test)]

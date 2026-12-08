@@ -68,7 +68,9 @@ fn fallback_targets(playlist: &MediaPlaylist) -> Result<Vec<PathBuf>, MergeError
 
 #[cfg(test)]
 mod tests {
-    use crate::cli::fail::OrFail;
+    use futures_util::stream::unfold;
+
+use crate::cli::fail::OrFail;
     use crate::hls::media::parse_media_playlist;
     use crate::hls::playlist::Playlist;
 use crate::merge::audio_codec::{AudioCodec, parse_audio_codec};
@@ -78,7 +80,7 @@ use crate::merge::audio_codec::{AudioCodec, parse_audio_codec};
     use crate::merge::merge_request::MergeRequest;
 use crate::merge::output_preset::{OutputPreset, preset, presets_for};
     use crate::merge::probe::{parse_ffprobe_streams, run_ffprobe};
-    use crate::merge::runner::ProcessOutput;
+    use crate::merge::runner::{ProcessExit, ProcessOutput, StreamedProcess};
     use crate::merge::stream_info::StreamInfo;
     use crate::merge::video_codec::{VideoCodec, parse_video_codec};
     use crate::merge::video_target::VideoTarget;
@@ -135,7 +137,11 @@ seg_00000002.m4s\n\
     }
 
     fn request() -> MergeRequest {
-        let playlist = Playlist::from_path("playlist.m3u8").unwrap();
+        let playlist = Playlist {
+            path: String::from("playlist.m3u8"),
+            total_seconds: 0.0,
+            total_segments: 0usize,
+        };
         MergeRequest::builder()
             .playlist(&playlist)
             .output_dir("out")
@@ -194,6 +200,40 @@ seg_00000002.m4s\n\
                     code: self.code,
                     stdout: self.stdout.clone(),
                     stderr: self.stderr.clone(),
+                })
+            }
+        }
+
+        fn run_streaming<'a>(
+            &'a self,
+            _binary: &'static str,
+            args: &'a [OsString],
+        ) -> impl Future<Output = Result<StreamedProcess<'a>, MergeError>> + Send + 'a {
+            async move {
+                self.calls.lock().unwrap().push(args.to_vec());
+
+                let iter = self
+                    .stdout
+                    .lines()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+                    .into_iter();
+                let stdout_stream = Box::pin(unfold(iter, |mut iter| async move {
+                    iter.next().map(|line| (Ok(line), iter))
+                }));
+
+                let code = self.code;
+                let stderr = self.stderr.clone();
+                let wait = Box::pin(async move {
+                    Ok(ProcessExit {
+                        code,
+                        stderr: stderr.trim().to_string(),
+                    })
+                });
+
+                Ok(StreamedProcess {
+                    stdout: stdout_stream,
+                    wait,
                 })
             }
         }
@@ -331,10 +371,14 @@ seg_00000002.m4s\n\
 
     #[test]
     fn builder_requires_all_fields() {
-        let playlist = Playlist::from_path("a.m3u8").unwrap();
+        let playlist = Playlist {
+            path: String::from("playlist.m3u8"),
+            total_seconds: 0.0,
+            total_segments: 0usize,
+        };
         assert!(matches!(
             MergeRequest::builder().build(),
-            Err(MergeError::MissingField("playlist_path"))
+            Err(MergeError::MissingField("playlist"))
         ));
         assert!(matches!(
             MergeRequest::builder().playlist(&playlist).build(),
@@ -351,7 +395,11 @@ seg_00000002.m4s\n\
 
     #[test]
     fn builder_rejects_path_separators_in_filename() {
-        let playlist = Playlist::from_path("a.m3u8").unwrap();
+        let playlist = Playlist {
+            path: String::from("playlist.m3u8"),
+            total_seconds: 0.0,
+            total_segments: 0usize,
+        };
         let result = MergeRequest::builder()
             .playlist(&playlist)
             .output_dir("out")
