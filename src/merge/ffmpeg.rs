@@ -4,9 +4,13 @@ use cliclack::{intro, progress_bar};
 use futures_util::StreamExt;
 
 use crate::{
-    hls::playlist::Playlist, merge::{
-        AAC_MAX_BITRATE_KBPS, AAC_MIN_BITRATE_KBPS, HLS_INPUT_FLAGS, audio_target::AudioTarget, container::Container, errors::MergeError, output_preset::OutputPreset, runner::StreamedProcess, stream_info::StreamInfo, video_target::VideoTarget,
-    }, utils::os_strings::push_strs,
+    hls::playlist::Playlist,
+    merge::{
+        AAC_MAX_BITRATE_KBPS, AAC_MIN_BITRATE_KBPS, HLS_INPUT_FLAGS, audio_target::AudioTarget,
+        container::Container, errors::MergeError, output_preset::OutputPreset,
+        runner::StreamedProcess, stream_info::StreamInfo, video_target::VideoTarget,
+    },
+    utils::os_strings::push_strs,
 };
 
 pub fn validate_preset(preset: &OutputPreset, info: &StreamInfo) -> Result<(), MergeError> {
@@ -127,16 +131,19 @@ pub enum ProgressError {
     InvalidOutTime { value: String, reason: String },
 }
 
-pub async fn progress_from_streamed_process(streamed_process: &mut StreamedProcess<'_>, playlist: &Playlist) {
+pub async fn progress_from_streamed_process(
+    streamed_process: &mut StreamedProcess<'_>,
+    playlist: &Playlist,
+) {
     let mut out_time_ms = 0usize;
     let mut progress = String::from("continue");
-    let pb = progress_bar(playlist.total_seconds as u64).with_template("{msg} {bar:40.cyan/blue} {pos}/{len} seconds ({percent}%)");
+    let pb = progress_bar(playlist.total_seconds as u64)
+        .with_template("{msg} {bar:40.cyan/blue} {pos}/{len} seconds ({percent}%)");
 
     let _ = intro("Starting merge playlist ...");
 
     pb.start("");
     while let Some(line) = streamed_process.stdout.next().await {
-
         let line = line.map_err(|e| ProgressError::Io(e.to_string())).unwrap();
         let line = line.trim();
 
@@ -157,12 +164,13 @@ pub async fn progress_from_streamed_process(streamed_process: &mut StreamedProce
                 progress.push_str(value);
             }
             "out_time_ms" => {
-                let parsed = value.parse::<u64>().map_err(|e| {
-                    ProgressError::InvalidOutTime {
+                let parsed = value
+                    .parse::<u64>()
+                    .map_err(|e| ProgressError::InvalidOutTime {
                         value: value.to_string(),
                         reason: e.to_string(),
-                    }
-                }).unwrap();
+                    })
+                    .unwrap();
                 out_time_ms = parsed as usize / 1000000;
             }
             _ => {

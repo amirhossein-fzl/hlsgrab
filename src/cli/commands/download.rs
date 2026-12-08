@@ -351,11 +351,16 @@ async fn download_segment(
 ) {
     let mut last_reported: u64 = 0;
     loop {
-        let download_result =
-            download(client, url, output_directory, segment_filename, |progress: ProgressUpdate| {
+        let download_result = download(
+            client,
+            url,
+            output_directory,
+            segment_filename,
+            |progress: ProgressUpdate| {
                 progress_action(file_progress, progress, &mut last_reported);
-            })
-            .await;
+            },
+        )
+        .await;
 
         file_progress.stop("");
 

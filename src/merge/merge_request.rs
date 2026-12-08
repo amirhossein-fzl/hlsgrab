@@ -4,8 +4,16 @@ use std::{
 };
 
 use crate::{
-    hls::{media::parse_media_playlist, playlist::Playlist}, merge::{
-        FFMPEG_BIN, ProcessRunner, errors::MergeError, fallback_targets, ffmpeg::{build_ffmpeg_args, progress_from_streamed_process}, output_preset::{OutputPreset, presets_for}, probe::run_ffprobe, runner::TokioRunner, stream_info::StreamInfo,
+    hls::{media::parse_media_playlist, playlist::Playlist},
+    merge::{
+        FFMPEG_BIN, ProcessRunner,
+        errors::MergeError,
+        fallback_targets,
+        ffmpeg::{build_ffmpeg_args, progress_from_streamed_process},
+        output_preset::{OutputPreset, presets_for},
+        probe::run_ffprobe,
+        runner::TokioRunner,
+        stream_info::StreamInfo,
     },
 };
 

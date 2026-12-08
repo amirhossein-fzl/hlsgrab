@@ -70,15 +70,15 @@ fn fallback_targets(playlist: &MediaPlaylist) -> Result<Vec<PathBuf>, MergeError
 mod tests {
     use futures_util::stream::unfold;
 
-use crate::cli::fail::OrFail;
+    use crate::cli::fail::OrFail;
     use crate::hls::media::parse_media_playlist;
     use crate::hls::playlist::Playlist;
-use crate::merge::audio_codec::{AudioCodec, parse_audio_codec};
+    use crate::merge::audio_codec::{AudioCodec, parse_audio_codec};
     use crate::merge::audio_target::AudioTarget;
     use crate::merge::container::Container;
     use crate::merge::ffmpeg::{build_ffmpeg_args, validate_preset};
     use crate::merge::merge_request::MergeRequest;
-use crate::merge::output_preset::{OutputPreset, preset, presets_for};
+    use crate::merge::output_preset::{OutputPreset, preset, presets_for};
     use crate::merge::probe::{parse_ffprobe_streams, run_ffprobe};
     use crate::merge::runner::{ProcessExit, ProcessOutput, StreamedProcess};
     use crate::merge::stream_info::StreamInfo;

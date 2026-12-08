@@ -32,7 +32,13 @@ pub fn render_localized_playlist(playlist: &MediaPlaylist) -> RenderedLocalizedP
     let mut segments = Vec::with_capacity(playlist.segments.len());
 
     for segment in &playlist.segments {
-        write_key_tag_if_changed(&mut out, segment, &mut last_key, &mut key_reset_emitted, &mut keys);
+        write_key_tag_if_changed(
+            &mut out,
+            segment,
+            &mut last_key,
+            &mut key_reset_emitted,
+            &mut keys,
+        );
         write_map_tag_if_changed(&mut out, segment, &mut last_map_url, &mut maps);
         write_segment_tags(&mut out, segment);
 
@@ -83,11 +89,20 @@ fn write_segment_tags(out: &mut String, segment: &Segment) {
         let _ = writeln!(out, "#EXT-X-PROGRAM-DATE-TIME:{}", pdt);
     }
     if let Some(byte_range) = &segment.byte_range {
-        let _ = writeln!(out, "#EXT-X-BYTERANGE:{}@{}", byte_range.length, byte_range.offset);
+        let _ = writeln!(
+            out,
+            "#EXT-X-BYTERANGE:{}@{}",
+            byte_range.length, byte_range.offset
+        );
     }
     match &segment.title {
         Some(title) => {
-            let _ = writeln!(out, "#EXTINF:{},{}", format_duration(segment.duration), title);
+            let _ = writeln!(
+                out,
+                "#EXTINF:{},{}",
+                format_duration(segment.duration),
+                title
+            );
         }
         None => {
             let _ = writeln!(out, "#EXTINF:{},", format_duration(segment.duration));
@@ -135,7 +150,12 @@ struct LocalNamePool {
 
 impl LocalNamePool {
     fn new(prefix: &'static str, extension: &'static str, width: usize) -> Self {
-        Self { names: HashMap::new(), prefix, extension, width }
+        Self {
+            names: HashMap::new(),
+            prefix,
+            extension,
+            width,
+        }
     }
 
     fn resolve(&mut self, url: &str) -> String {
@@ -143,13 +163,21 @@ impl LocalNamePool {
             return existing.clone();
         }
         let index = self.names.len() as u64;
-        let name = format!("{}_{}.{}", self.prefix, pad_with_zeros(self.width, index), self.extension);
+        let name = format!(
+            "{}_{}.{}",
+            self.prefix,
+            pad_with_zeros(self.width, index),
+            self.extension
+        );
         self.names.insert(url.to_string(), name.clone());
         name
     }
 
     fn into_reverse_map(self) -> HashMap<String, String> {
-        self.names.into_iter().map(|(url, name)| (name, url)).collect()
+        self.names
+            .into_iter()
+            .map(|(url, name)| (name, url))
+            .collect()
     }
 }
 

@@ -1,7 +1,10 @@
 use std::{ffi::OsString, pin::Pin, process::Stdio};
 
 use futures_util::{Stream, stream::unfold};
-use tokio::{io::{AsyncBufReadExt, BufReader}, process::Command};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+};
 
 use crate::merge::errors::MergeError;
 
@@ -22,7 +25,6 @@ pub struct StreamedProcess<'a> {
     pub stdout: Pin<Box<dyn Stream<Item = Result<String, MergeError>> + Send + 'a>>,
     pub wait: Pin<Box<dyn Future<Output = Result<ProcessExit, MergeError>> + Send + 'a>>,
 }
-
 
 pub trait ProcessRunner: Sync {
     fn run<'a>(
@@ -83,8 +85,6 @@ impl ProcessRunner for TokioRunner {
             let stdout = child.stdout.take().expect("stdout was piped");
             let stderr = child.stderr.take().expect("stderr was piped");
 
-            // Drain stderr on a separate task so the child never blocks on a
-            // full stderr pipe while we are still reading stdout.
             let stderr_task = tokio::spawn(async move {
                 let mut collected = String::new();
                 let mut lines = BufReader::new(stderr).lines();
@@ -95,29 +95,21 @@ impl ProcessRunner for TokioRunner {
                 collected
             });
 
-            // Yield stdout line-by-line as it is produced. After an I/O error
-            // the stream emits the error; the caller's `?` ends consumption
-            // (a further poll would simply error again).
             let stdout_lines = BufReader::new(stdout).lines();
-            let stdout_stream =
-                Box::pin(unfold(stdout_lines, |mut lines| async move {
-                    match lines.next_line().await {
-                        Ok(Some(line)) => Some((Ok(line), lines)),
-                        Ok(None) => None,
-                        Err(source) => Some((Err(MergeError::Io { source }), lines)),
-                    }
-                }));
+            let stdout_stream = Box::pin(unfold(stdout_lines, |mut lines| async move {
+                match lines.next_line().await {
+                    Ok(Some(line)) => Some((Ok(line), lines)),
+                    Ok(None) => None,
+                    Err(source) => Some((Err(MergeError::Io { source }), lines)),
+                }
+            }));
 
             let wait = Box::pin(async move {
-                // The child is only moved here; both pipes were already taken
-                // above and are being drained, so `wait` cannot deadlock.
                 let status = child
                     .wait()
                     .await
                     .map_err(|source| MergeError::Io { source })?;
 
-                // Stderr EOF happens when the child exits and the pipe closes,
-                // so by the time `wait` resolves the drain task has everything.
                 let stderr = stderr_task.await.unwrap_or_default();
 
                 Ok(ProcessExit {

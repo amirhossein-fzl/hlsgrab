@@ -3,7 +3,11 @@ use std::{env, fs, path::Path};
 use clap::Args;
 use cliclack::select;
 
-use crate::{cli::fail::{OrFail, fail}, hls::playlist::Playlist, merge::{container::Container, merge_request::MergeRequest}};
+use crate::{
+    cli::fail::{OrFail, fail},
+    hls::playlist::Playlist,
+    merge::{container::Container, merge_request::MergeRequest},
+};
 
 #[derive(Debug, Args)]
 pub struct MergeArgs {
@@ -53,20 +57,29 @@ pub async fn handle_merge_action(args: &MergeArgs) {
         .await
         .or_fail("Error in probe playlist.");
 
-    if args.recommended_format as u8 + !args.format.is_empty() as u8 > 1{
-        fail("You are only allowed to choose one format. You are probably trying to use --format and --recommended-format together.");
+    if args.recommended_format as u8 + !args.format.is_empty() as u8 > 1 {
+        fail(
+            "You are only allowed to choose one format. You are probably trying to use --format and --recommended-format together.",
+        );
     }
 
     let available_presets = &merge_request.available_presets(stream_info);
 
     let preset = if args.recommended_format {
-        available_presets.iter().find(|v| v.is_default).or_fail("Not available recommended format.")
+        available_presets
+            .iter()
+            .find(|v| v.is_default)
+            .or_fail("Not available recommended format.")
     } else if !args.format.is_empty() {
         let format = &args.format.to_lowercase();
         let format = format.trim();
-        let merge_container = Container::from_str(format).or_fail("The format provided not currently supported.");
+        let merge_container =
+            Container::from_str(format).or_fail("The format provided not currently supported.");
 
-        available_presets.iter().find(|v| { v.container == merge_container }).or_fail("The format provided for this media is invalid.")
+        available_presets
+            .iter()
+            .find(|v| v.container == merge_container)
+            .or_fail("The format provided for this media is invalid.")
     } else {
         let items: &Vec<(usize, &str, String)> = &available_presets
             .iter()
