@@ -3,7 +3,7 @@ use std::{env, fs, path::Path};
 use clap::Args;
 use cliclack::select;
 
-use crate::{cli::fail::{OrFail, fail}, merge::{container::Container, merge_request::MergeRequest}};
+use crate::{cli::fail::{OrFail, fail}, hls::playlist::Playlist, merge::{container::Container, merge_request::MergeRequest}};
 
 #[derive(Debug, Args)]
 pub struct MergeArgs {
@@ -39,10 +39,12 @@ pub async fn handle_merge_action(args: &MergeArgs) {
         fs::create_dir_all(&output_directory).or_fail("Could not create output directory");
     }
 
+    let playlist = Playlist::from_path(&args.path).or_fail("invalid playlist.");
+
     let merge_request = MergeRequest::builder()
         .output_dir(output_directory)
         .output_filename(&args.filename)
-        .playlist_path(&args.path)
+        .playlist(&playlist)
         .build()
         .or_fail("Error in build merge request.");
 

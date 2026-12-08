@@ -70,7 +70,8 @@ fn fallback_targets(playlist: &MediaPlaylist) -> Result<Vec<PathBuf>, MergeError
 mod tests {
     use crate::cli::fail::OrFail;
     use crate::hls::media::parse_media_playlist;
-    use crate::merge::audio_codec::{AudioCodec, parse_audio_codec};
+    use crate::hls::playlist::Playlist;
+use crate::merge::audio_codec::{AudioCodec, parse_audio_codec};
     use crate::merge::audio_target::AudioTarget;
     use crate::merge::container::Container;
     use crate::merge::ffmpeg::{build_ffmpeg_args, validate_preset};
@@ -134,8 +135,9 @@ seg_00000002.m4s\n\
     }
 
     fn request() -> MergeRequest {
+        let playlist = Playlist::from_path("playlist.m3u8").unwrap();
         MergeRequest::builder()
-            .playlist_path("playlist.m3u8")
+            .playlist(&playlist)
             .output_dir("out")
             .output_filename("movie")
             .build()
@@ -329,17 +331,18 @@ seg_00000002.m4s\n\
 
     #[test]
     fn builder_requires_all_fields() {
+        let playlist = Playlist::from_path("a.m3u8").unwrap();
         assert!(matches!(
             MergeRequest::builder().build(),
             Err(MergeError::MissingField("playlist_path"))
         ));
         assert!(matches!(
-            MergeRequest::builder().playlist_path("a.m3u8").build(),
+            MergeRequest::builder().playlist(&playlist).build(),
             Err(MergeError::MissingField("output_dir"))
         ));
         assert!(matches!(
             MergeRequest::builder()
-                .playlist_path("a.m3u8")
+                .playlist(&playlist)
                 .output_dir("out")
                 .build(),
             Err(MergeError::MissingField("output_filename"))
@@ -348,8 +351,9 @@ seg_00000002.m4s\n\
 
     #[test]
     fn builder_rejects_path_separators_in_filename() {
+        let playlist = Playlist::from_path("a.m3u8").unwrap();
         let result = MergeRequest::builder()
-            .playlist_path("a.m3u8")
+            .playlist(&playlist)
             .output_dir("out")
             .output_filename("../evil")
             .build();

@@ -4,22 +4,14 @@ use std::{
 };
 
 use crate::{
-    hls::media::parse_media_playlist,
-    merge::{
-        FFMPEG_BIN, ProcessRunner,
-        errors::MergeError,
-        fallback_targets,
-        ffmpeg::build_ffmpeg_args,
-        output_preset::{OutputPreset, presets_for},
-        probe::run_ffprobe,
-        runner::TokioRunner,
-        stream_info::StreamInfo,
+    hls::{media::parse_media_playlist, playlist::Playlist}, merge::{
+        FFMPEG_BIN, ProcessRunner, errors::MergeError, fallback_targets, ffmpeg::build_ffmpeg_args, output_preset::{OutputPreset, presets_for}, probe::run_ffprobe, runner::TokioRunner, stream_info::StreamInfo,
     },
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct MergeRequest {
-    pub playlist_path: PathBuf,
+    pub playlist: Playlist,
     pub output_dir: PathBuf,
     /// File name without extension.
     pub output_filename: String,
@@ -27,7 +19,7 @@ pub struct MergeRequest {
 
 #[derive(Debug, Clone, Default)]
 pub struct MergeRequestBuilder {
-    playlist_path: Option<PathBuf>,
+    playlist: Option<Playlist>,
     output_dir: Option<PathBuf>,
     output_filename: Option<String>,
 }
@@ -68,12 +60,13 @@ impl MergeRequest {
     }
 
     async fn probe_with<R: ProcessRunner>(&self, runner: &R) -> Result<StreamInfo, MergeError> {
-        if !self.playlist_path.is_file() {
-            return Err(MergeError::PlaylistNotFound(self.playlist_path.clone()));
+        let playlist_path = PathBuf::from(&self.playlist.path);
+        if !playlist_path.is_file() {
+            return Err(MergeError::PlaylistNotFound(playlist_path));
         }
 
         // Primary path: let ffprobe parse the playlist itself.
-        let streams = run_ffprobe(runner, &self.playlist_path, true).await?;
+        let streams = run_ffprobe(runner, &playlist_path, true).await?;
         let mut info = StreamInfo::default();
         info.absorb(&streams);
         if info.is_usable() {
@@ -81,8 +74,8 @@ impl MergeRequest {
         }
 
         // Fallback: probe the init segment and/or the first media segment.
-        let text = read_playlist(&self.playlist_path)?;
-        let base_dir = self.playlist_path.parent().unwrap_or_else(|| Path::new(""));
+        let text = read_playlist(&playlist_path)?;
+        let base_dir = playlist_path.parent().unwrap_or_else(|| Path::new(""));
         let parsed = parse_media_playlist(&text, base_dir.to_str());
         let targets = fallback_targets(&parsed)?;
 
@@ -113,15 +106,16 @@ impl MergeRequest {
         preset: &OutputPreset,
         info: &StreamInfo,
     ) -> Result<PathBuf, MergeError> {
-        if !self.playlist_path.is_file() {
-            return Err(MergeError::PlaylistNotFound(self.playlist_path.clone()));
+        let playlist_path = PathBuf::from(&self.playlist.path);
+        if !playlist_path.is_file() {
+            return Err(MergeError::PlaylistNotFound(playlist_path));
         }
 
         let file_name = format!("{}.{}", self.output_filename, preset.container.extension());
         let output_path =
             std::path::absolute(self.output_dir.join(file_name)).map_err(MergeError::OutputDir)?;
 
-        let args = build_ffmpeg_args(&self.playlist_path, &output_path, preset, info)?;
+        let args = build_ffmpeg_args(&playlist_path, &output_path, preset, info)?;
 
         std::fs::create_dir_all(&self.output_dir).map_err(MergeError::OutputDir)?;
 
@@ -140,8 +134,8 @@ impl MergeRequest {
 }
 
 impl MergeRequestBuilder {
-    pub fn playlist_path(mut self, path: impl Into<PathBuf>) -> Self {
-        self.playlist_path = Some(path.into());
+    pub fn playlist(mut self, playlist: &Playlist) -> Self {
+        self.playlist = Some(playlist.to_owned());
         self
     }
 
@@ -156,10 +150,7 @@ impl MergeRequestBuilder {
     }
 
     pub fn build(self) -> Result<MergeRequest, MergeError> {
-        let playlist_path = self
-            .playlist_path
-            .filter(|p| !p.as_os_str().is_empty())
-            .ok_or(MergeError::MissingField("playlist_path"))?;
+        let playlist_path = self.playlist.ok_or(MergeError::MissingField("playlist"))?;
         let output_dir = self
             .output_dir
             .filter(|p| !p.as_os_str().is_empty())
@@ -177,7 +168,7 @@ impl MergeRequestBuilder {
         }
 
         Ok(MergeRequest {
-            playlist_path,
+            playlist: playlist_path,
             output_dir,
             output_filename,
         })
