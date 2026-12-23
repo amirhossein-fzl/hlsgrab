@@ -1,3 +1,4 @@
+use std::env;
 use crate::downloader::error::DownloaderError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +147,16 @@ fn split_host_port(s: &str) -> Result<(String, Option<u16>), String> {
         }
         None => Ok((s.to_string(), None)),
     }
+}
+
+pub fn proxy_detection() -> Option<String> {
+    let proxy = env::var_os("HTTPS_PROXY");
+
+    if let Some(p) = proxy {
+        return Some(p.into_string().ok()?);
+    }
+
+    return None;
 }
 
 #[cfg(test)]

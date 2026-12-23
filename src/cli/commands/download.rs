@@ -6,9 +6,7 @@ use gosh_dl::{DownloadEngine, DownloadOptions, EngineConfig};
 use reqwest::Url;
 
 use crate::{
-    cli::fail::{OrFail, fail},
-    downloader::{Downloader, download_result, start_download},
-    hls::{
+    cli::fail::{OrFail, fail}, downloader::{Downloader, download_result, proxy::proxy_detection, start_download}, hls::{
         detect::detect_m3u8_kind,
         localize::render_localized_playlist,
         master::parse_master_playlist,
@@ -16,8 +14,7 @@ use crate::{
         types::{
             M3u8Kind, MasterPlaylist, MediaPlaylist, MediaRendition, MediaType, VariantStream,
         },
-    },
-    utils::{
+    }, utils::{
         http::{parse_cookies, parse_header},
         url::filename_from_url,
     },
@@ -67,7 +64,9 @@ async fn build_downloader(args: &DownloadArgs) -> Downloader {
     engine_config.http.connect_timeout = args.timeout;
     engine_config.max_connections_per_download = 16;
 
-    if !args.proxy.is_empty() {
+    if let Some(proxy) = proxy_detection() {
+        engine_config.http.proxy_url = Some(proxy);
+    } else if !args.proxy.is_empty() {
         engine_config.http.proxy_url = Some(args.proxy.clone());
     }
 
