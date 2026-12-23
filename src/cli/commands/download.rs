@@ -1,16 +1,13 @@
-use std::{collections::HashMap, fs, io::Write, path::Path, time::Duration};
+use std::{collections::HashMap, fs, io::Write, path::Path};
 
 use clap::Args;
 use cliclack::{ProgressBar, multi_progress, outro, progress_bar, select};
+use gosh_dl::{DownloadEngine, DownloadOptions, EngineConfig};
 use reqwest::Url;
 
 use crate::{
     cli::fail::{OrFail, fail},
-    downloader::{
-        client::DownloaderClient,
-        download::{download, download_to_file},
-        progress::ProgressUpdate,
-    },
+    downloader::{Downloader, download_result, start_download},
     hls::{
         detect::detect_m3u8_kind,
         localize::render_localized_playlist,
@@ -20,8 +17,13 @@ use crate::{
             M3u8Kind, MasterPlaylist, MediaPlaylist, MediaRendition, MediaType, VariantStream,
         },
     },
-    utils::{http::parse_header, url::filename_from_url},
+    utils::{
+        http::{parse_cookies, parse_header},
+        url::filename_from_url,
+    },
 };
+
+const DATABASE_PATH: &str = "media/media.db";
 
 #[derive(Debug, Args, Clone)]
 pub struct DownloadArgs {
@@ -58,17 +60,19 @@ pub struct DownloadArgs {
     proxy: String,
 }
 
-fn build_client(args: &DownloadArgs) -> DownloaderClient {
-    let mut builder = DownloaderClient::builder().timeout(Duration::from_secs(args.timeout));
+async fn build_downloader(args: &DownloadArgs) -> Downloader {
+    let mut engine_config = EngineConfig::default().database_path(DATABASE_PATH);
+    let mut download_options = DownloadOptions::default();
+
+    engine_config.http.connect_timeout = args.timeout;
+    engine_config.max_connections_per_download = 16;
 
     if !args.proxy.is_empty() {
-        builder = builder.proxy(&args.proxy).or_fail("Invalid proxy url");
+        engine_config.http.proxy_url = Some(args.proxy.clone());
     }
 
     if !args.cookies.is_empty() {
-        builder = builder
-            .cookie_str(&args.cookies)
-            .or_fail("Invalid cookie header string");
+        download_options.cookies = Some(parse_cookies(&args.cookies));
     }
 
     if !args.header.is_empty() {
@@ -78,10 +82,17 @@ fn build_client(args: &DownloadArgs) -> DownloaderClient {
             .map(|header| parse_header(header.as_str()).or_fail("Invalid --header value"))
             .collect();
 
-        builder = builder.headers(headers).or_fail("Invalid header string");
+        download_options.headers = headers;
     }
 
-    builder.build().or_fail("Error building http client")
+    let engine = DownloadEngine::new(engine_config)
+        .await
+        .or_fail("Error in building download engine.");
+
+    Downloader {
+        engine,
+        download_options,
+    }
 }
 
 pub async fn handle_download_action(args: &DownloadArgs) {
@@ -92,18 +103,25 @@ pub async fn handle_download_action(args: &DownloadArgs) {
         fs::create_dir_all(&output_directory).or_fail("Could not create output directory")
     }
 
-    let client = build_client(args);
+    let downloader = build_downloader(&args).await;
 
-    let root_playlist = fetch_playlist_text(&client, url.as_ref()).await;
+    let root_playlist = fetch_playlist_text(&downloader, url.as_ref()).await;
     let kind = detect_m3u8_kind(&root_playlist).or_fail("Error in m3u8 detection");
 
     match kind {
         M3u8Kind::MasterPlaylist => {
             let master = parse_master_playlist(&root_playlist, Some(&args.url));
-            handle_master_playlist(&client, &master, &output_directory, args).await;
+            handle_master_playlist(&downloader, &master, &output_directory, args).await;
         }
         M3u8Kind::MediaPlaylist => {
-            download_media_playlist(&client, &args.url, &output_directory, "video", args).await;
+            download_media_playlist(
+                &downloader,
+                &args.url,
+                &output_directory,
+                "video",
+                args.continue_download,
+            )
+            .await;
         }
         M3u8Kind::Unknown => fail("This m3u8 is unknown."),
     }
@@ -111,16 +129,24 @@ pub async fn handle_download_action(args: &DownloadArgs) {
     outro("Done!").ok();
 }
 
-async fn fetch_playlist_text(client: &DownloaderClient, url: &str) -> String {
-    let downloaded = download_to_file(client, url, &std::env::temp_dir(), |_| {})
-        .await
-        .or_fail("Download error");
+async fn fetch_playlist_text(downloader: &Downloader, url: &str) -> String {
+    let (engine, mut download_options) = (&*downloader.engine, downloader.download_options.clone());
+    download_options.save_dir = Some(std::env::temp_dir());
 
-    fs::read_to_string(&downloaded.path).or_fail("Error reading downloaded playlist")
+    let (id, events) = start_download(&engine, url, download_options)
+        .await
+        .or_fail("Error in get playlist.");
+
+    let status = download_result(&engine, id, events, |_| {})
+        .await
+        .or_fail("Error in fetch playlist.");
+    let downloaded_path = Path::join(&status.metadata.save_dir, status.metadata.filename.unwrap());
+
+    fs::read_to_string(downloaded_path).or_fail("Error reading downloaded playlist")
 }
 
 async fn handle_master_playlist(
-    client: &DownloaderClient,
+    downloader: &Downloader,
     master: &MasterPlaylist,
     output_directory: &Path,
     args: &DownloadArgs,
@@ -149,7 +175,14 @@ async fn handle_master_playlist(
         .or_fail("Selected variant disappeared unexpectedly");
 
     // Download the video media playlist.
-    download_media_playlist(client, &chosen_variant.url, output_directory, "video", args).await;
+    download_media_playlist(
+        &downloader,
+        &chosen_variant.url,
+        output_directory,
+        "video",
+        args.continue_download,
+    )
+    .await;
 
     // If this variant references an audio group, resolve and download it too.
     let Some(audio_group_id) = &chosen_variant.audio_group else {
@@ -202,7 +235,14 @@ async fn handle_master_playlist(
             .or_fail("Could not create audio output directory")
     }
 
-    download_media_playlist(client, audio_url, &audio_output_directory, "audio", args).await;
+    download_media_playlist(
+        downloader,
+        audio_url,
+        &audio_output_directory,
+        "audio",
+        args.continue_download,
+    )
+    .await;
 }
 
 fn describe_variant(v: &VariantStream) -> String {
@@ -248,13 +288,13 @@ fn describe_rendition(r: &MediaRendition) -> String {
 }
 
 pub async fn download_media_playlist(
-    client: &DownloaderClient,
+    downloader: &Downloader,
     url: &str,
     output_directory: &Path,
     label: &str,
-    args: &DownloadArgs,
+    continue_download: bool,
 ) {
-    let playlist_text = fetch_playlist_text(client, url).await;
+    let playlist_text = fetch_playlist_text(&downloader, url).await;
 
     let kind = detect_m3u8_kind(&playlist_text).or_fail("Error in m3u8 detection");
     if kind != M3u8Kind::MediaPlaylist {
@@ -277,8 +317,8 @@ pub async fn download_media_playlist(
         return;
     }
 
-    download_resources(client, localized_playlist.keys, output_directory).await;
-    download_resources(client, localized_playlist.maps, output_directory).await;
+    download_resources(&downloader, localized_playlist.keys, output_directory).await;
+    download_resources(&downloader, localized_playlist.maps, output_directory).await;
 
     let total_segments = localized_playlist.segments.len();
 
@@ -288,7 +328,7 @@ pub async fn download_media_playlist(
     segments_progress.start(format!("0/{total_segments} segments"));
 
     for (index, (segment_filename, url)) in localized_playlist.segments.iter().enumerate() {
-        if args.continue_download && output_directory.join(segment_filename).exists() {
+        if continue_download && output_directory.join(segment_filename).exists() {
             segments_progress.inc(1);
             continue;
         }
@@ -297,7 +337,7 @@ pub async fn download_media_playlist(
         file_progress.start(segment_filename.clone());
 
         download_segment(
-            client,
+            downloader,
             url,
             output_directory,
             segment_filename,
@@ -314,33 +354,27 @@ pub async fn download_media_playlist(
 }
 
 async fn download_resources(
-    client: &DownloaderClient,
+    downloader: &Downloader,
     files: HashMap<String, String>,
     output_directory: &Path,
 ) {
+    let (engine, mut download_options) = (&*downloader.engine, downloader.download_options.clone());
+    download_options.save_dir = Some(output_directory.to_path_buf());
+
     for (filename, url) in files {
         if !output_directory.join(&filename).exists() {
-            download(client, &url, output_directory, &filename, |_| {})
+            let (id, events) = start_download(&engine, &url, download_options.clone())
                 .await
-                .or_fail(&format!("Can't download {filename}."));
+                .or_fail("Can't download {filename}.");
+            let _ = download_result(&engine, id, events, |_| {})
+                .await
+                .or_fail("Error in download resource");
         }
     }
 }
 
-fn progress_action(file_progress: &ProgressBar, progress: ProgressUpdate, last_reported: &mut u64) {
-    if let Some(total) = progress.total_bytes {
-        file_progress.set_length(total);
-    }
-
-    let delta = progress.bytes_downloaded.saturating_sub(*last_reported);
-    if delta > 0 {
-        file_progress.inc(delta);
-        *last_reported = progress.bytes_downloaded;
-    }
-}
-
 async fn download_segment(
-    client: &DownloaderClient,
+    downloader: &Downloader,
     url: &str,
     output_directory: &Path,
     segment_filename: &str,
@@ -349,27 +383,25 @@ async fn download_segment(
     file_progress: &ProgressBar,
     segments_progress: &ProgressBar,
 ) {
-    let mut last_reported: u64 = 0;
-    loop {
-        let download_result = download(
-            client,
-            url,
-            output_directory,
-            segment_filename,
-            |progress: ProgressUpdate| {
-                progress_action(file_progress, progress, &mut last_reported);
-            },
-        )
-        .await;
+    let (engine, mut download_options) = (&*downloader.engine, downloader.download_options.clone());
+    download_options.save_dir = Some(output_directory.to_path_buf());
+    download_options.filename = Some(segment_filename.to_string());
 
-        file_progress.stop("");
+    let (id, events) = start_download(&engine, url, download_options)
+        .await
+        .or_fail("Unexpected error in download segment");
 
-        if download_result.is_err() {
-            last_reported = 0;
-        } else {
-            break;
+    download_result(&engine, id, events, |progress| {
+        if let Some(total) = progress.total_size {
+            file_progress.set_length(total);
         }
-    }
+
+        file_progress.set_position(progress.completed_size);
+    })
+    .await
+    .or_fail("Error in download segment.");
+
+    file_progress.stop("");
 
     segments_progress.inc(1);
     segments_progress.start(format!("{}/{total_segments} segments", index + 1));
