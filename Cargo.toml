@@ -17,6 +17,7 @@ clap = { version = "4.6.1", features = ["derive"] }
 cliclack = "0.5.4"
 ctrlc = { version = "3.5.2", features = ["termination"] }
 futures-util = "0.3.32"
+gosh-dl = { version = "0.7.0", features = ["http", "storage"] }
 percent-encoding = "2.3.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls", "stream", "socks", "gzip", "brotli", "deflate", "zstd"] }
 rustls = { version = "0.23.48", default-features = false, features = ["prefer-post-quantum"] }
